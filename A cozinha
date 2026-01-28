@@ -1,0 +1,131 @@
+// server.js
+const express = require('express');
+const cors = require('cors');
+const { createClient } = require('@supabase/supabase-js');
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// Supabase
+const supabase = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_ANON_KEY
+);
+
+// Criar novo pedido
+app.post('/novo-pedido', async (req, res) => {
+  const { cliente, prato, valorOriginal, cozinhaId, codigoCupom } = req.body;
+
+  let prescritorId = null;
+  let valorFinal = valorOriginal;
+
+  // Validação de cupom
+  if (codigoCupom) {
+    const { data: nutri } = await supabase
+      .from('prescritores')
+      .select('*')
+      .eq('cupom', codigoCupom.toUpperCase())
+      .single();
+
+    if (nutri) {
+      prescritorId = nutri.id;
+      valorFinal *= 0.85; // 15% desconto
+    }
+  }
+
+  const { data, error } = await supabase.from('pedidos').insert([
+    {
+      cliente,
+      prato,
+      valor_total: valorFinal,
+      taxa_plataforma: valorFinal * 0.20,
+      cozinha_id: cozinhaId,
+      prescritor_id: prescritorId,
+      status: 'Pendente'
+    }
+  ]);
+
+  if (error) return res.status(400).json(error);
+
+  res.status(201).json({ message: 'Pedido criado com sucesso', data });
+});
+
+// Pedidos da cozinha
+app.get('/pedidos-cozinha/:id', async (req, res) => {
+  const { data, error } = await supabase
+    .from('pedidos')
+    .select('*')
+    .eq('cozinha_id', req.params.id)
+    .order('created_at', { ascending: false });
+
+  if (error) return res.status(400).json(error);
+  res.json(data);
+});
+
+// Atualizar status do pedido
+app.patch('/pedido/:id/status', async (req, res) => {
+  const { status } = req.body;
+
+  const { error } = await supabase
+    .from('pedidos')
+    .update({ status })
+    .eq('id', req.params.id);
+
+  if (error) return res.status(400).json(error);
+  res.json({ message: 'Status atualizado' });
+});
+
+app.listen(3000, () =>
+  console.log('🔥 API Noite Pronta rodando na porta 3000')
+);import React, { useEffect, useState } from 'react';
+import axios from 'axios';
+
+const PainelCozinha = ({ cozinhaId }) => {
+  const [pedidos, setPedidos] = useState([]);
+
+  useEffect(() => {
+    axios
+      .get(`http://localhost:3000/pedidos-cozinha/${cozinhaId}`)
+      .then(res => setPedidos(res.data));
+  }, [cozinhaId]);
+
+  const atualizarStatus = (id, status) => {
+    axios.patch(`http://localhost:3000/pedido/${id}/status`, { status })
+      .then(() => {
+        setPedidos(pedidos.map(p =>
+          p.id === id ? { ...p, status } : p
+        ));
+      });
+  };
+
+  return (
+    <div style={{ padding: 20 }}>
+      <h1>🌙 Noite Pronta — Painel da Cozinha</h1>
+
+      {pedidos.map(p => (
+        <div key={p.id} style={card}>
+          <h3>{p.prato}</h3>
+          <p><b>Cliente:</b> {p.cliente}</p>
+          <p><b>Status:</b> {p.status}</p>
+
+          <button onClick={() => atualizarStatus(p.id, 'Preparando')}>
+            Aceitar
+          </button>
+          <button onClick={() => atualizarStatus(p.id, 'Saiu para Entrega')}>
+            Entregar
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const card = {
+  background: '#fff',
+  padding: 15,
+  marginBottom: 10,
+  borderRadius: 8
+};
+
+export default PainelCozinha;
